@@ -9,7 +9,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TypeGuard, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -35,7 +35,7 @@ def normalize_endpoint(value: str) -> str:
     return endpoint
 
 
-def _json_get(endpoint: str, path: str, timeout: float) -> Any:
+def _json_get(endpoint: str, path: str, timeout: float) -> object:
     request = Request(
         f"{endpoint}{path}",
         method="GET",
@@ -44,23 +44,32 @@ def _json_get(endpoint: str, path: str, timeout: float) -> Any:
     with urlopen(request, timeout=timeout) as response:  # noqa: S310 - endpoint is explicit user input
         if response.status < 200 or response.status >= 300:
             raise RuntimeError(f"GET {path} returned HTTP {response.status}")
-        return json.load(response)
+        return cast(object, json.load(response))
 
 
-def _count(value: Any) -> int:
-    if isinstance(value, (dict, list, tuple)):
+def _is_mapping(value: object) -> TypeGuard[dict[str, object]]:
+    # JSON objects have string keys; all values remain untrusted objects.
+    return isinstance(value, dict)
+
+
+def _is_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _count(value: object) -> int:
+    if _is_mapping(value) or _is_list(value):
         return len(value)
     return 0
 
 
-def _node_count(state: dict[str, Any]) -> int:
+def _node_count(state: dict[str, object]) -> int:
     for key in ("nodeIdentities", "node_identities"):
         count = _count(state.get(key))
         if count:
             return count
 
     topology = state.get("topology")
-    if isinstance(topology, dict):
+    if _is_mapping(topology):
         for key in ("nodes", "nodeIds", "node_ids"):
             count = _count(topology.get(key))
             if count:
@@ -68,24 +77,27 @@ def _node_count(state: dict[str, Any]) -> int:
     return 0
 
 
-def _model_ids(payload: Any) -> list[str]:
-    rows: Any
-    if isinstance(payload, dict):
-        rows = payload.get("data", [])
-    else:
-        rows = payload
-    if not isinstance(rows, list):
+def _model_ids(payload: object) -> list[str]:
+    rows = payload.get("data", []) if _is_mapping(payload) else payload
+    if not _is_list(rows):
         return []
-    result = [row.get("id") for row in rows if isinstance(row, dict)]
-    return sorted(value for value in result if isinstance(value, str) and value)
+    result: list[str] = []
+    for row in rows:
+        value = row.get("id") if _is_mapping(row) else row
+        if isinstance(value, str) and value:
+            result.append(value)
+    return sorted(result)
 
 
 def inspect(endpoint: str, timeout: float = 5.0) -> CompatibilitySummary:
     normalized = normalize_endpoint(endpoint)
     state_raw = _json_get(normalized, "/state", timeout)
     models_raw = _json_get(normalized, "/v1/models", timeout)
-    if not isinstance(state_raw, dict):
+    if not _is_mapping(state_raw):
         raise TypeError("exo /state response must be a JSON object")
+    index = state_raw.get(
+        "lastEventAppliedIdx", state_raw.get("last_event_applied_idx")
+    )
 
     return CompatibilitySummary(
         protocol="conscios-exo-http/v1",
@@ -94,10 +106,14 @@ def inspect(endpoint: str, timeout: float = 5.0) -> CompatibilitySummary:
         instance_count=_count(state_raw.get("instances")),
         task_count=_count(state_raw.get("tasks")),
         model_ids=_model_ids(models_raw),
-        last_event_applied_index=state_raw.get(
-            "lastEventAppliedIdx", state_raw.get("last_event_applied_idx")
-        ),
+        last_event_applied_index=index if isinstance(index, int) else None,
     )
+
+
+class ProbeArgs(argparse.Namespace):
+    endpoint: str
+    timeout: float
+    compact: bool
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -108,21 +124,32 @@ def _parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--endpoint", required=True, help="exo API endpoint")
-    parser.add_argument("--timeout", type=float, default=5.0, help="HTTP timeout in seconds")
+    parser.add_argument(
+        "--timeout", type=float, default=5.0, help="HTTP timeout in seconds"
+    )
     parser.add_argument("--compact", action="store_true", help="emit compact JSON")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = ProbeArgs()
+    _ = _parser().parse_args(argv, namespace=args)
     try:
         summary = inspect(args.endpoint, timeout=args.timeout)
-    except (ValueError, TypeError, RuntimeError, HTTPError, URLError, TimeoutError) as exc:
+    except (
+        ValueError,
+        TypeError,
+        RuntimeError,
+        HTTPError,
+        URLError,
+        TimeoutError,
+    ) as exc:
         print(f"ConsciOS compatibility probe failed: {exc}", file=sys.stderr)
         return 1
 
     indent = None if args.compact else 2
-    print(json.dumps(asdict(summary), indent=indent, sort_keys=True))
+    payload = cast(dict[str, object], asdict(summary))
+    print(json.dumps(payload, indent=indent, sort_keys=True))
     return 0
 
 
