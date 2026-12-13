@@ -104,7 +104,9 @@ def _parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--endpoint", required=True, help="exo API endpoint")
-    parser.add_argument("--timeout", type=float, default=5.0, help="HTTP timeout in seconds")
+    parser.add_argument(
+        "--timeout", type=float, default=5.0, help="HTTP timeout in seconds"
+    )
     parser.add_argument("--compact", action="store_true", help="emit compact JSON")
     return parser
 
@@ -113,7 +115,14 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         summary = inspect(args.endpoint, timeout=args.timeout)
-    except (ValueError, TypeError, RuntimeError, HTTPError, URLError, TimeoutError) as exc:
+    except (
+        ValueError,
+        TypeError,
+        RuntimeError,
+        HTTPError,
+        URLError,
+        TimeoutError,
+    ) as exc:
         print(f"ConsciOS compatibility probe failed: {exc}", file=sys.stderr)
         return 1
 
