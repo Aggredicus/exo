@@ -95,7 +95,9 @@ def inspect(endpoint: str, timeout: float = 5.0) -> CompatibilitySummary:
     models_raw = _json_get(normalized, "/v1/models", timeout)
     if not _is_mapping(state_raw):
         raise TypeError("exo /state response must be a JSON object")
-    index = state_raw.get("lastEventAppliedIdx", state_raw.get("last_event_applied_idx"))
+    index = state_raw.get(
+        "lastEventAppliedIdx", state_raw.get("last_event_applied_idx")
+    )
 
     return CompatibilitySummary(
         protocol="conscios-exo-http/v1",
