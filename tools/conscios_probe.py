@@ -69,11 +69,7 @@ def _node_count(state: dict[str, Any]) -> int:
 
 
 def _model_ids(payload: Any) -> list[str]:
-    rows: Any
-    if isinstance(payload, dict):
-        rows = payload.get("data", [])
-    else:
-        rows = payload
+    rows = payload.get("data", []) if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
         return []
     result = [row.get("id") for row in rows if isinstance(row, dict)]
